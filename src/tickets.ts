@@ -13,7 +13,7 @@ import { GRACE_PERIOD_MS, TICKET_RESOLVED_MESSAGE } from './constants';
 import { createWelcomeBlocks, getThreadUrl } from './utils';
 import { setQueueSnapshot } from './webServer';
 import { recordPastAnswer } from './pastAnswers';
-import { syncStaffMessage } from './staffChannel';
+import { syncStaffMessage, scheduleSummaryRefresh } from './staffChannel';
 import { rateLimitedCall, CallPriority } from './rateLimiter';
 
 /**
@@ -388,6 +388,8 @@ export async function updateQueue(client: any, logger: any): Promise<boolean> {
     );
 
     setQueueSnapshot(ticketsInQueue);
+    // Repost the "Oldest open tickets" summary in the staff channel (batched)
+    scheduleSummaryRefresh(client, logger);
     logger.info(`📋 Queue updated with ${ticketsInQueue.length} tickets`);
     return true;
   } catch (error) {
