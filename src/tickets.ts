@@ -5,7 +5,6 @@ import {
   getTicketByTicketTs,
   getTicketByOriginalTs,
   saveTicketData,
-  addResolution,
   isTicketChannelMember,
   getCachedUserName,
   setCachedUserName,
@@ -13,6 +12,7 @@ import {
 import { GRACE_PERIOD_MS, TICKET_RESOLVED_MESSAGE } from './constants';
 import { createWelcomeBlocks, getThreadUrl } from './utils';
 import { setQueueSnapshot } from './webServer';
+import { recordPastAnswer } from './pastAnswers';
 import { rateLimitedCall, CallPriority } from './rateLimiter';
 
 /**
@@ -217,11 +217,11 @@ export async function resolveTicket(
     ticket.inQueue = false;
     await updateQueue(client, logger);
 
-    // Update leaderboard
-    addResolution(resolverId);
-
     await saveTicketData();
     logger.info(`Ticket ${ticket.originalTs} marked as resolved`);
+
+    // Remember staff answers so future repeat questions can be answered (background)
+    recordPastAnswer(client, ticket.originalChannel, ticket.originalTs).catch(() => {});
     return true;
   } catch (error) {
     logger.error('❌ Error resolving ticket:', error);

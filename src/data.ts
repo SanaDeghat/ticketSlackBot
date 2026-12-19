@@ -33,6 +33,13 @@ function getPool(): Pool {
 }
 
 /**
+ * Runs a single query against the shared pool (for modules outside data.ts).
+ */
+export async function dbQuery(text: string, params: any[] = []) {
+  return getPool().query(text, params);
+}
+
+/**
  * Initializes the PostgreSQL database tables if they don't exist.
  */
 export async function initDB() {
@@ -50,18 +57,6 @@ export async function initDB() {
         last_responder_id TEXT,
         in_queue BOOLEAN NOT NULL,
         closure_message_ts TEXT
-      );
-
-      CREATE TABLE IF NOT EXISTS leaderboard (
-        slack_id TEXT PRIMARY KEY,
-        count_of_tickets INTEGER NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS leaderboard_history (
-        date TEXT NOT NULL,
-        slack_id TEXT NOT NULL,
-        count_of_tickets INTEGER NOT NULL,
-        PRIMARY KEY (date, slack_id)
       );
 
       CREATE TABLE IF NOT EXISTS metadata (
@@ -103,22 +98,11 @@ export interface TicketInfo {
   lastResolvedTs?: number;
 }
 
-/**
- * Represents a leaderboard entry for ticket resolutions.
- */
-export interface LBEntry {
-  slack_id: string;
-  count_of_tickets: number;
-}
-
 // In-memory storage for tickets, keyed by ticket message timestamp
 export const tickets: Record<string, TicketInfo> = {};
 
 // Maps original message timestamps to ticket message timestamps for quick lookup
 export const ticketsByOriginalTs: Record<string, string> = {};
-
-// Tracks ticket resolutions for the current day's leaderboard
-export let lbForToday: LBEntry[] = [];
 
 // Cache of user IDs to display names to avoid repeated users.info calls
 const userNameCache = new Map<string, string>();
@@ -135,7 +119,7 @@ export function setCachedUserName(userId: string, displayName: string) {
 let lastProcessedMessageTs: string | null = null;
 
 /**
- * Persists all ticket and leaderboard data to PostgreSQL.
+ * Persists all ticket data to PostgreSQL.
  */
 export async function saveTicketData() {
   const client = await getPool().connect();
@@ -165,12 +149,6 @@ export async function saveTicketData() {
       ]);
     }
 
-    // Save leaderboard
-    await client.query('DELETE FROM leaderboard');
-    for (const entry of lbForToday) {
-      await client.query('INSERT INTO leaderboard (slack_id, count_of_tickets) VALUES ($1, $2)', [entry.slack_id, entry.count_of_tickets]);
-    }
-
     await client.query('COMMIT');
     console.log('✅ Ticket data saved to PostgreSQL');
   } catch (error) {
@@ -182,7 +160,7 @@ export async function saveTicketData() {
 }
 
 /**
- * Loads all ticket and leaderboard data from PostgreSQL.
+ * Loads all ticket data from PostgreSQL.
  * Returns true if data was loaded, false on error.
  */
 export async function loadTicketData(): Promise<boolean> {
@@ -194,7 +172,6 @@ export async function loadTicketData(): Promise<boolean> {
       // Clear existing data first
       Object.keys(tickets).forEach((key) => delete tickets[key]);
       Object.keys(ticketsByOriginalTs).forEach((key) => delete ticketsByOriginalTs[key]);
-      lbForToday.length = 0;
 
       // Load tickets
       const ticketsRes = await client.query('SELECT * FROM tickets');
@@ -214,13 +191,6 @@ export async function loadTicketData(): Promise<boolean> {
         tickets[row.ticket_ts] = ticket;
         ticketsByOriginalTs[row.original_ts] = row.ticket_ts;
       }
-
-      // Load leaderboard
-      const lbRes = await client.query('SELECT * FROM leaderboard');
-      lbForToday = lbRes.rows.map(row => ({
-        slack_id: row.slack_id,
-        count_of_tickets: row.count_of_tickets
-      }));
 
       // Load metadata
       const metaRes = await client.query('SELECT * FROM metadata');
@@ -252,49 +222,6 @@ export function getTicketByOriginalTs(originalTs: string): TicketInfo | null {
  */
 export function getTicketByTicketTs(ticketTs: string): TicketInfo | null {
   return tickets[ticketTs] || null;
-}
-
-/**
- * Adds a ticket resolution to the leaderboard.
- */
-export function addResolution(userId: string) {
-  const existingIndex = lbForToday.findIndex((e) => e.slack_id === userId);
-  if (existingIndex !== -1) {
-    lbForToday[existingIndex].count_of_tickets += 1;
-  } else {
-    lbForToday.push({
-      slack_id: userId,
-      count_of_tickets: 1,
-    });
-  }
-}
-
-/**
- * Resets the leaderboard for a new day.
- */
-export function resetLeaderboard() {
-  lbForToday = [];
-}
-
-/**
- * Saves leaderboard to history before resetting for a new day.
- */
-export async function saveLeaderboardHistory() {
-  const client = await getPool().connect();
-  try {
-    const today = new Date().toISOString().split('T')[0];
-    for (const entry of lbForToday) {
-      await client.query(
-        'INSERT INTO leaderboard_history (date, slack_id, count_of_tickets) VALUES ($1, $2, $3) ON CONFLICT (date, slack_id) DO UPDATE SET count_of_tickets = EXCLUDED.count_of_tickets',
-        [today, entry.slack_id, entry.count_of_tickets]
-      );
-    }
-    console.log('✅ Leaderboard history saved');
-  } catch (error) {
-    console.error('❌ Error saving leaderboard history:', error);
-  } finally {
-    client.release();
-  }
 }
 
 /**

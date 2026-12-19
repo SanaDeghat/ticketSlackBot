@@ -32,7 +32,12 @@ All bot behavior can be easily customized by editing **[`src/constants.ts`](src/
 
 ### Slack Integration
 - **`MEMBER_REFRESH_INTERVAL_MS`**: How often to refresh help staff list (default: 1 hour)
-- **`LEADERBOARD_POST_INTERVAL_MS`**: Daily leaderboard frequency (default: 24 hours)
+
+### Answering from past threads
+When a new question comes in, the bot checks the FAQ **and** older help threads that staff already answered. If the AI finds a match it replies with the link(s) and auto-resolves (the user can reply to reopen).
+- **`PAST_ANSWER_BACKFILL_DAYS`** (env): days of history to scan on startup (default: 90, `0` disables)
+- **`PAST_ANSWER_BACKFILL_MAX_THREADS`**: cap on threads read per backfill (default: 1000)
+- **`PAST_ANSWER_CANDIDATES`**: similar past threads shown to the AI per question (default: 4)
 
 ### Messages & UI
 - **`WELCOME_EMOJI`**: Emoji in welcome message (default: ':wave-pikachu-2:')

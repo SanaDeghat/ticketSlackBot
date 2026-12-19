@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import type { PastAnswer } from './pastAnswers';
+import { getThreadUrl } from './utils';
 
 const AI_ENDPOINT = 'https://api.groq.com/openai/v1';
 const AI_API_KEY = process.env.AI_API_KEY || '';
@@ -61,19 +63,30 @@ export function clearFAQCache(): void {
 }
 
 /**
- * Uses AI to check if any FAQ entries answer the user's question.
- * Returns a formatted message with links to matching FAQ sections, or null if none match.
+ * Uses AI to check whether the FAQ or a previously answered thread answers
+ * the user's question. Returns a reply message with links, or null if
+ * nothing matches (the ticket then stays open for staff).
  */
-export async function checkFAQ(userQuestion: string): Promise<string | null> {
+export async function findAnswer(userQuestion: string, pastCandidates: PastAnswer[] = []): Promise<string | null> {
   const entries = await getFAQEntries();
-  if (entries.length === 0) return null;
+  if (entries.length === 0 && pastCandidates.length === 0) return null;
 
   const faqList = entries
-    .map((e, i) => `${i + 1}. [${e.slug}] ${e.header}\n${e.content}`)
+    .map((e) => `[${e.slug}] ${e.header}\n${e.content}`)
     .join('\n\n');
 
-  const systemPrompt = `You are a helpful assistant that matches user questions to FAQ entries. You will be given a list of FAQ entries and a user question. Return ONLY the slugs (the text in square brackets) of FAQ entries that answer the user's question, separated by commas. If no FAQ entries are relevant, return "NONE". Do not explain anything, just return the slugs or "NONE".`;
-  console.log("Sending API request")
+  const pastList = pastCandidates
+    .map((p, i) => `[past-${i + 1}] Question: ${p.question.slice(0, 300)}\nStaff answer: ${p.answer.slice(0, 500)}`)
+    .join('\n\n');
+
+  const systemPrompt = `You match a user's help question to existing answers. You get FAQ entries (ids like [some-slug]) and previously answered help threads (ids like [past-1]). Return ONLY the ids, without brackets, of entries that directly answer the user's question, separated by commas. Only pick a past thread if it is clearly the same question and its staff answer actually resolves it. If nothing answers it, return "NONE". No explanation.`;
+
+  const userContent =
+    (faqList ? `FAQ entries:\n${faqList}\n\n` : '') +
+    (pastList ? `Previously answered threads:\n${pastList}\n\n` : '') +
+    `User question: ${userQuestion}`;
+
+  console.log('Sending API request');
   const res = await fetch(`${AI_ENDPOINT}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -84,9 +97,9 @@ export async function checkFAQ(userQuestion: string): Promise<string | null> {
       model: 'openai/gpt-oss-20b',
       messages: [
         { role: 'system', content: systemPrompt },
-        { role: 'user', content: `FAQ entries:\n${faqList}\n\nUser question: ${userQuestion}` }
+        { role: 'user', content: userContent },
       ],
-      // Response is only comma-separated slugs, so this is generous. Kept well
+      // Response is only comma-separated ids, so this is generous. Kept well
       // under the Groq on-demand TPM limit (8000) — a larger value gets the
       // whole request rejected with HTTP 413 before the model ever runs.
       max_tokens: 512,
@@ -98,21 +111,34 @@ export async function checkFAQ(userQuestion: string): Promise<string | null> {
   }
 
   const data: any = await res.json();
-  // console.log('AI response:', JSON.stringify(data, null, 2));
   const answer: string = data.choices?.[0]?.message?.content?.trim() ?? '';
+  if (!answer || answer.toUpperCase().includes('NONE')) return null;
 
-  if (!answer || answer === 'NONE') return null;
+  const ids = answer.split(',').map((s: string) => s.trim().replace(/^\[|\]$/g, ''));
+  const matchedFAQ = entries.filter((e) => ids.includes(e.slug));
+  const matchedPast = pastCandidates.filter((_, i) => ids.includes(`past-${i + 1}`));
 
-  const matchedSlugs = answer.split(',').map((s: string) => s.trim().replace(/^\[|\]$/g, ''));
-  const matchedEntries = entries.filter((e) => matchedSlugs.includes(e.slug));
+  if (matchedFAQ.length === 0 && matchedPast.length === 0) return null;
 
-  if (matchedEntries.length === 0) return null;
+  const parts: string[] = [];
+  if (matchedFAQ.length > 0) {
+    parts.push(`The following FAQ's should answer your question:\n${matchedFAQ.map((e) => `${FAQ_BASE_URL}#${e.slug}`).join('\n')}`);
+  }
+  if (matchedPast.length > 0) {
+    const lines = matchedPast.map((p) => {
+      const snippet = p.answer.split('\n')[0].slice(0, 200);
+      return `• <${getThreadUrl(p.channel, p.originalTs)}|This was asked before> — staff said: _${snippet}${p.answer.length > snippet.length ? '…' : ''}_`;
+    });
+    parts.push(`Looks like this has been answered before:\n${lines.join('\n')}`);
+  }
+  return parts.join('\n\n');
+}
 
-  const links = matchedEntries
-    .map((e) => `${FAQ_BASE_URL}#${e.slug}`)
-    .join('\n');
-
-  return `The following FAQ's should answer your question:\n${links}`;
+/**
+ * FAQ-only check (no past threads). Kept for the tests and the CLI demo.
+ */
+export async function checkFAQ(userQuestion: string): Promise<string | null> {
+  return findAnswer(userQuestion, []);
 }
 
 // Run directly with: pnpm tsx src/hcai.ts

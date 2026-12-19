@@ -1,13 +1,10 @@
 import { App } from '@slack/bolt';
 import {
   getTicketByOriginalTs,
-  lbForToday,
-  resetLeaderboard,
   saveTicketData,
   setLastProcessedMessageTs,
   setTicketChannelMembers,
   isTicketChannelMember,
-  saveLeaderboardHistory,
 } from './data';
 import { STARTUP_MESSAGE } from './constants';
 import { rateLimitedCall, CallPriority } from './rateLimiter';
@@ -17,7 +14,8 @@ import {
   handleUserResponse,
   resolveTicket,
 } from './tickets';
-import { checkFAQ } from './hcai';
+import { findAnswer } from './hcai';
+import { findSimilarPastAnswers } from './pastAnswers';
 
 // Bot's own user ID to filter out bot messages
 let botUserId: string | null = null;
@@ -115,12 +113,14 @@ export function registerSlackHandlers(app: App) {
     // Update last processed message timestamp
     setLastProcessedMessageTs(message.ts);
 
-    // Check FAQ in background (fire and forget)
+    // Check FAQ + past answers in background (fire and forget)
     if (ticket && message.text) {
       (async () => {
         try {
-          const faqResult = await checkFAQ(message.text);
-          console.log("FAQ RESULT:", faqResult);
+          // Look for an answer in the FAQ and in previously answered threads
+          const pastCandidates = findSimilarPastAnswers(message.text);
+          const faqResult = await findAnswer(message.text, pastCandidates);
+          console.log("AI ANSWER RESULT:", faqResult);
           if (faqResult) {
             // Post FAQ as reply in the same thread
             await rateLimitedCall('chat.postMessage', () =>
@@ -132,7 +132,7 @@ export function registerSlackHandlers(app: App) {
               CallPriority.Normal
             );
 
-            await resolveTicket(ticket, 'system', client, logger); // Auto-resolve with FAQ answer
+            await resolveTicket(ticket, 'system', client, logger); // Auto-resolve (user can reply to reopen)
           }
         } catch (error) {
           logger.warn('Failed to check FAQ:', error);
@@ -222,43 +222,4 @@ export function registerSlackHandlers(app: App) {
       logger.error('❌ Error handling resolve button:', error);
     }
   });
-}
-
-/**
- * Posts the daily leaderboard to the tickets channel and resets it.
- */
-export async function postLeaderboardAndReset(client: any) {
-  try {
-    const ticketsChannel = process.env.TICKETS_CHANNEL;
-    if (!ticketsChannel) {
-      console.error('❌ TICKETS_CHANNEL environment variable is not set');
-      return;
-    }
-
-    const staffLB = lbForToday.filter(entry => isTicketChannelMember(entry.slack_id));
-
-    if (staffLB.length === 0) {
-      console.log('📊 No staff resolutions today, skipping leaderboard');
-    } else {
-      const sortedLB = staffLB.sort((a, b) => b.count_of_tickets - a.count_of_tickets);
-      const leaderboardText = sortedLB
-        .map((entry, index) => `${index + 1}. <@${entry.slack_id}> resolved *${entry.count_of_tickets}*`)
-        .join('\n');
-
-      await rateLimitedCall('chat.postMessage', () =>
-        client.chat.postMessage({
-          channel: ticketsChannel,
-          text: `📊 Today's Top Resolvers:\n${leaderboardText}`,
-        }),
-        CallPriority.Low
-      );
-    }
-
-    // Save leaderboard to history before resetting
-    await saveLeaderboardHistory();
-    resetLeaderboard();
-    await saveTicketData();
-  } catch (error) {
-    console.error('❌ Error posting leaderboard:', error);
-  }
 }

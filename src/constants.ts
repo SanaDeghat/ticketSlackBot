@@ -47,11 +47,29 @@ export const AUTO_SAVE_INTERVAL_MS = 5 * 60 * 1000;
  */
 export const MEMBER_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 
+
+// ============================================
+// PAST ANSWERS (answering from older threads)
+// ============================================
+
 /**
- * How often to post the daily leaderboard in milliseconds.
- * Default: 24 hours (86,400,000 ms)
+ * How far back (in days) to scan the help channel on startup for threads
+ * staff already answered. Set to 0 to disable the backfill.
+ * Default: 90 days
  */
-export const LEADERBOARD_POST_INTERVAL_MS = 24 * 60 * 60 * 1000;
+export const PAST_ANSWER_BACKFILL_DAYS = Number(process.env.PAST_ANSWER_BACKFILL_DAYS ?? 90);
+
+/**
+ * Max number of old threads to read per backfill run (each costs one
+ * conversations.replies call, ~50/min, so 1000 threads ≈ 20 min in background).
+ */
+export const PAST_ANSWER_BACKFILL_MAX_THREADS = 1000;
+
+/**
+ * How many similar past threads are shown to the AI for each new question.
+ * Keep small: every candidate adds tokens to the Groq request (8000 TPM cap).
+ */
+export const PAST_ANSWER_CANDIDATES = 4;
 
 // ============================================
 // MESSAGES & UI

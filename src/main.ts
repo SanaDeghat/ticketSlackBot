@@ -3,16 +3,16 @@ dotenv.config();
 
 import { App, LogLevel } from '@slack/bolt';
 import { loadTicketData, getTicketByTicketTs } from './data';
-import { registerSlackHandlers, refreshTicketChannelMembers, postLeaderboardAndReset, notifyStartup, getBotUserId } from './slack';
+import { registerSlackHandlers, refreshTicketChannelMembers, notifyStartup, getBotUserId } from './slack';
 import {
   TIMER_CHECK_INTERVAL_MS,
   AUTO_SAVE_INTERVAL_MS,
   MEMBER_REFRESH_INTERVAL_MS,
-  LEADERBOARD_POST_INTERVAL_MS,
   STARTUP_NOTIFICATION_USER_ID,
   WEB_PORT,
 } from './constants';
 import { startWebServer } from './webServer';
+import { loadPastAnswers, backfillPastAnswers } from './pastAnswers';
 
 // Validate required environment variables
 const HELP_CHANNEL = process.env.HELP_CHANNEL;
@@ -42,6 +42,7 @@ async function startBot() {
   try {
     // Load persisted ticket data
     await loadTicketData();
+    await loadPastAnswers();
 
     // Register all Slack event handlers
     registerSlackHandlers(app);
@@ -93,6 +94,11 @@ async function startBot() {
       console.error('❌ Background recovery failed:', error);
     });
 
+    // Learn from older answered threads in the help channel (background, needs staff list)
+    backfillPastAnswers(client).catch((error) => {
+      console.error('❌ Past-answer backfill failed:', error);
+    });
+
     // Refresh ticket channel members periodically
     setInterval(() => refreshTicketChannelMembers(client), MEMBER_REFRESH_INTERVAL_MS);
 
@@ -103,9 +109,6 @@ async function startBot() {
     // Save ticket data periodically as a backup
     const { saveTicketData } = await import('./data');
     setInterval(saveTicketData, AUTO_SAVE_INTERVAL_MS);
-
-    // Post daily leaderboard and reset for next day
-    setInterval(() => postLeaderboardAndReset(client), LEADERBOARD_POST_INTERVAL_MS);
   } catch (error) {
     console.error('❌ Failed to start bot:', error);
     process.exit(1);
