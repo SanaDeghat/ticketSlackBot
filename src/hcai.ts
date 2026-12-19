@@ -5,6 +5,8 @@ import { getThreadUrl } from './utils';
 const AI_ENDPOINT = 'https://api.groq.com/openai/v1';
 const AI_API_KEY = process.env.AI_API_KEY || '';
 const FAQ_BASE_URL = process.env.FAQ_BASE_URL || 'https://horizons.hackclub.com/faq';
+// Link shown under FAQ answers (e.g. the FAQ canvas). Falls back to FAQ_BASE_URL.
+const FAQ_LINK = process.env.FAQ_LINK || process.env.FAQ_BASE_URL || '';
 const FAQ_MARKDOWN_URL = process.env.FAQ_MARKDOWN_URL || 'https://horizons.hackclub.com/content/faq.md';
 
 interface FAQEntry {
@@ -121,17 +123,32 @@ export async function findAnswer(userQuestion: string, pastCandidates: PastAnswe
   if (matchedFAQ.length === 0 && matchedPast.length === 0) return null;
 
   const parts: string[] = [];
-  if (matchedFAQ.length > 0) {
-    parts.push(`The following FAQ's should answer your question:\n${matchedFAQ.map((e) => `${FAQ_BASE_URL}#${e.slug}`).join('\n')}`);
+  // Post the FAQ answer itself (max 2 entries so the reply stays short)
+  for (const e of matchedFAQ.slice(0, 2)) {
+    parts.push(`*${e.header}*\n${toSlack(e.content)}`);
   }
-  if (matchedPast.length > 0) {
-    const lines = matchedPast.map((p) => {
-      const snippet = p.answer.split('\n')[0].slice(0, 200);
-      return `• <${getThreadUrl(p.channel, p.originalTs)}|This was asked before> — staff said: _${snippet}${p.answer.length > snippet.length ? '…' : ''}_`;
-    });
-    parts.push(`Looks like this has been answered before:\n${lines.join('\n')}`);
+  // And what staff said in the older thread(s)
+  for (const p of matchedPast.slice(0, 2)) {
+    const ans = p.answer.length > 600 ? p.answer.slice(0, 600) + '…' : p.answer;
+    const quoted = ans.split('\n').map((l) => `> ${l}`).join('\n');
+    parts.push(`someone asked this before, here's what staff said:\n${quoted}\n<${getThreadUrl(p.channel, p.originalTs)}|see that thread>`);
+  }
+  if (matchedFAQ.length > 0 && FAQ_LINK) {
+    parts.push(`<${FAQ_LINK}|full FAQ>`);
   }
   return parts.join('\n\n');
+}
+
+/**
+ * Converts FAQ markdown to Slack mrkdwn: **bold** → *bold*, [t](u) → <u|t>,
+ * "- " / "* " bullets → "• ".
+ */
+export function toSlack(md: string): string {
+  return md
+    .replace(/\*\*(.+?)\*\*/g, '*$1*')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<$2|$1>')
+    .replace(/^\s*[-*]\s+/gm, '• ')
+    .trim();
 }
 
 /**

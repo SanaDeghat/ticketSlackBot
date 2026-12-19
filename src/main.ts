@@ -82,9 +82,8 @@ async function startBot() {
     const { initializeQueueOnStartup, performStartupRecovery, scanForMissedMessages } = await import('./startupRecovery');
     await initializeQueueOnStartup(client, console);
     
-    // Clean up old bot messages in tickets channel
-    const { cleanupOldBotMessages } = await import('./tickets');
-    await cleanupOldBotMessages(client, console);
+    // (Old behaviour deleted every bot message in the tickets channel on startup.
+    //  Removed: tickets are now posted there, see staffChannel.ts.)
     
     // Scan for missed messages (must run before regular recovery to catch offline messages)
     await scanForMissedMessages(client, console);

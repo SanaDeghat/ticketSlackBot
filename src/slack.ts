@@ -127,11 +127,14 @@ export function registerSlackHandlers(app: App) {
               client.chat.postMessage({
                 channel: message.channel,
                 thread_ts: message.ts,
-                text: faqResult + '\n\nPlease reply in this thread if this doesn\'t answer your question!',
+                text: faqResult + '\n\n_still stuck? reply in this thread and a human will help!_',
+                unfurl_links: false,
+                unfurl_media: false,
               }),
               CallPriority.Normal
             );
 
+            ticket.autoAnswered = true;
             await resolveTicket(ticket, 'system', client, logger); // Auto-resolve (user can reply to reopen)
           }
         } catch (error) {

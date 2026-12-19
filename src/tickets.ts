@@ -13,6 +13,7 @@ import { GRACE_PERIOD_MS, TICKET_RESOLVED_MESSAGE } from './constants';
 import { createWelcomeBlocks, getThreadUrl } from './utils';
 import { setQueueSnapshot } from './webServer';
 import { recordPastAnswer } from './pastAnswers';
+import { syncStaffMessage } from './staffChannel';
 import { rateLimitedCall, CallPriority } from './rateLimiter';
 
 /**
@@ -48,6 +49,8 @@ export async function createTicket(
         forceOpen: false,
         lastResponderId: null,
         inQueue: true,
+        askerId: message.user,
+        questionText: message.text,
       };
 
       tickets[welcomeResult.ts] = ticketInfo;
@@ -55,8 +58,9 @@ export async function createTicket(
 
       console.info(`✅ Ticket created for message ${message.ts}`);
 
-      // Update the queue message
+      // Update the queue + post the ticket in the staff channel
       await updateQueue(client, logger);
+      await syncStaffMessage(ticketInfo, client, logger);
       await saveTicketData();
       return ticketInfo;
     }
@@ -123,6 +127,7 @@ export async function handleStaffResponse(
 
   // Update the queue if needed
   await updateQueue(client, logger);
+  await syncStaffMessage(ticket, client, logger);
   await saveTicketData();
 
   return true;
@@ -216,6 +221,7 @@ export async function resolveTicket(
     // Remove from queue
     ticket.inQueue = false;
     await updateQueue(client, logger);
+    await syncStaffMessage(ticket, client, logger, resolverId);
 
     await saveTicketData();
     logger.info(`Ticket ${ticket.originalTs} marked as resolved`);
@@ -276,6 +282,8 @@ export async function unresolveTicket(
       await updateQueue(client, logger);
     }
 
+    ticket.autoAnswered = false;
+    await syncStaffMessage(ticket, client, logger);
     await saveTicketData();
     logger.info(`Ticket ${ticket.originalTs} unmarked as resolved`);
     return true;
@@ -411,6 +419,7 @@ export async function checkGraceTimers(
       // Re-add to queue
       ticket.inQueue = true;
       queueChanged = true;
+      await syncStaffMessage(ticket, client, logger);
       logger.info(`Ticket ${ticket.originalTs} grace period expired, re-adding to queue`);
     }
   }

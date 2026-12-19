@@ -59,6 +59,11 @@ export async function initDB() {
         closure_message_ts TEXT
       );
 
+      ALTER TABLE tickets ADD COLUMN IF NOT EXISTS staff_message_ts TEXT;
+      ALTER TABLE tickets ADD COLUMN IF NOT EXISTS asker_id TEXT;
+      ALTER TABLE tickets ADD COLUMN IF NOT EXISTS question_text TEXT;
+      ALTER TABLE tickets ADD COLUMN IF NOT EXISTS auto_answered BOOLEAN DEFAULT FALSE;
+
       CREATE TABLE IF NOT EXISTS metadata (
         key TEXT PRIMARY KEY,
         value TEXT
@@ -94,6 +99,13 @@ export interface TicketInfo {
   inQueue: boolean;
   // The timestamp of the bot's "ticket closed" message (if exists)
   closureMessageTs?: string;
+  // The ticket's post in the staff (tickets) channel
+  staffMessageTs?: string;
+  // Who asked, and what they asked (shown in the staff channel post)
+  askerId?: string;
+  questionText?: string;
+  // True when the bot answered it from the FAQ / past threads
+  autoAnswered?: boolean;
   // Timestamp of the last manual resolution (used to prevent immediate un-resolve)
   lastResolvedTs?: number;
 }
@@ -131,8 +143,9 @@ export async function saveTicketData() {
       await client.query(`
         INSERT INTO tickets (
           ticket_ts, original_channel, original_ts, responders, resolved, 
-          grace_timer_expiry, force_open, last_responder_id, in_queue, closure_message_ts
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+          grace_timer_expiry, force_open, last_responder_id, in_queue, closure_message_ts,
+          staff_message_ts, asker_id, question_text, auto_answered
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         ON CONFLICT (ticket_ts) DO UPDATE SET
           original_channel = EXCLUDED.original_channel,
           original_ts = EXCLUDED.original_ts,
@@ -142,10 +155,15 @@ export async function saveTicketData() {
           force_open = EXCLUDED.force_open,
           last_responder_id = EXCLUDED.last_responder_id,
           in_queue = EXCLUDED.in_queue,
-          closure_message_ts = EXCLUDED.closure_message_ts
+          closure_message_ts = EXCLUDED.closure_message_ts,
+          staff_message_ts = EXCLUDED.staff_message_ts,
+          asker_id = EXCLUDED.asker_id,
+          question_text = EXCLUDED.question_text,
+          auto_answered = EXCLUDED.auto_answered
       `, [
         ts, ticket.originalChannel, ticket.originalTs, ticket.responders, ticket.resolved,
-        ticket.graceTimerExpiry, ticket.forceOpen, ticket.lastResponderId, ticket.inQueue, ticket.closureMessageTs
+        ticket.graceTimerExpiry, ticket.forceOpen, ticket.lastResponderId, ticket.inQueue, ticket.closureMessageTs,
+        ticket.staffMessageTs ?? null, ticket.askerId ?? null, ticket.questionText ?? null, ticket.autoAnswered ?? false
       ]);
     }
 
@@ -187,6 +205,10 @@ export async function loadTicketData(): Promise<boolean> {
           lastResponderId: row.last_responder_id,
           inQueue: row.in_queue,
           closureMessageTs: row.closure_message_ts,
+          staffMessageTs: row.staff_message_ts ?? undefined,
+          askerId: row.asker_id ?? undefined,
+          questionText: row.question_text ?? undefined,
+          autoAnswered: row.auto_answered ?? false,
         };
         tickets[row.ticket_ts] = ticket;
         ticketsByOriginalTs[row.original_ts] = row.ticket_ts;

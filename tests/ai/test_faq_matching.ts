@@ -15,7 +15,6 @@ import 'dotenv/config';
 import { checkFAQ, clearFAQCache } from '../../src/hcai';
 import { TestCase, assert, skip } from '../helpers';
 
-const FAQ_BASE_URL = process.env.FAQ_BASE_URL || 'https://horizons.hackclub.com/faq';
 
 function requireApiKey(): void {
   if (!process.env.AI_API_KEY) {
@@ -27,7 +26,7 @@ export const faqMatchingTests: TestCase[] = [
   {
     // Happy path: a question that the FAQ should answer must return a
     // non-empty message containing a link to the matched FAQ section.
-    name: 'checkFAQ returns FAQ links for an on-topic question',
+    name: 'checkFAQ returns the FAQ answer for an on-topic question',
     run: async () => {
       requireApiKey();
       clearFAQCache();
@@ -36,8 +35,8 @@ export const faqMatchingTests: TestCase[] = [
 
       assert(result !== null, 'expected a FAQ match for an on-topic question, got null');
       assert(
-        (result as string).includes(FAQ_BASE_URL),
-        `expected the result to link to the FAQ base URL (${FAQ_BASE_URL}), got: ${result}`
+        (result as string).length > 20 && (result as string).includes('*'),
+        `expected the result to contain the FAQ answer text, got: ${result}`
       );
     },
   },
